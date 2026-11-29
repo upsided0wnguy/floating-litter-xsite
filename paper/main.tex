@@ -321,7 +321,7 @@ External test sets are small (Amsterdam has 9 images from one day), so their int
 Under a leakage-controlled, leave-one-city-out protocol, ImageNet-initialized floating litter detectors lose 0.41--0.55 AP50 when moved to a new city, and a supervised model that sees litter-free background from its training sites gains at most 0.01 AP50 at new sites. The base paper's SwAV recipe, pretrained without the held-out city, does not close this gap: it lowers AP50 in seven of nine comparisons at unseen sites, by up to 0.29, and gains at most 0.03 at two sites where all models stay below 0.13 AP50. Counts at new sites are off by factors of 0.13 to 8.0 for the baseline because confidence thresholds do not transfer. We recommend that cross-site claims for litter detectors use session-level splits, exclude test sites from self-supervised pretraining, compare against a background-aware baseline, and calibrate thresholds locally before using counts for monitoring.
 
 \section*{Code and Data Availability}
-All datasets are public (see references). Code, splits and per-run predictions: \todo{GitHub link}.
+All datasets are public (see references). Code, splits and per-run predictions: \todo{\url{https://github.com/upsided0wnguy/floating-litter-xsite}}.
 
 \bibliographystyle{IEEEtran}
 \bibliography{refs}

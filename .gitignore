@@ -1,0 +1,42 @@
+# --- datasets: not redistributed; 01_download.py fetches them from the original DOIs ---
+data/raw/
+data/tiles/
+data/manifests/
+data/inspect_report.txt
+# data/splits.json and data/splits_by_file.csv ARE committed
+
+# --- experiment outputs: keep only each run's config.json, log.csv and swav_summary.json ---
+runs/**
+!runs/**/
+!runs/*/config.json
+!runs/*/log.csv
+!runs/*/swav_summary.json
+*.pth
+*.pt
+*.ckpt
+
+# --- generated or downloaded locally ---
+paper_figs/
+release/
+*.zip
+run_log*.txt
+eval_log*.txt
+*.log
+
+# --- Python, editors, OS ---
+__pycache__/
+*.pyc
+venv/
+.venv/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# --- LaTeX build files ---
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/*.synctex.gz

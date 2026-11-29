@@ -1,0 +1,1 @@
+{"kind": "swav", "fold": "jakarta", "epochs": 60, "batch_size": 64, "lr": 0.075, "final_lr": 7.5e-05, "wd": 1e-06, "temperature": 0.1, "epsilon": 0.05, "n_prototypes": 3000, "queue_length": 3840, "epoch_queue_starts": 1000000, "max_tiles": 0, "include_litter": false, "workers": 6, "no_amp": false, "max_sec_per_it": 3.0, "sites": ["jakarta"], "n_tiles": 10376}

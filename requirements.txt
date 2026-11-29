@@ -1,0 +1,6 @@
+# Install PyTorch FIRST with the CUDA 12.8 index (README step 1), then: pip install -r requirements.txt
+numpy
+pillow
+requests
+tqdm
+openpyxl

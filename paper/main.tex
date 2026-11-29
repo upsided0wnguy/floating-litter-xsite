@@ -1,0 +1,329 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,fit,positioning}
+% Red placeholders: fill in the author block and the GitHub link, then this macro can be deleted
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+% Image figures made by 10_make_figures.py; a red box is shown until the .jpg is uploaded to Overleaf
+\newcommand{\imgfig}[2]{\IfFileExists{#1}{\includegraphics[width=\textwidth]{#1}}{\fbox{\parbox[c][#2][c]{0.97\textwidth}{\centering\footnotesize\textcolor{red}{Run \texttt{python 10\_make\_figures.py}, then upload \texttt{\detokenize{#1}} to this Overleaf project.}}}}}
+
+\begin{document}
+
+\title{Does Self-Supervised Pretraining Help Floating Litter Detectors Generalize to New Cities? A Leakage-Controlled Re-Evaluation}
+
+\author{\IEEEauthorblockN{\todo{Author 1}, \todo{Author 2}, \todo{Author 3}}
+\IEEEauthorblockA{\todo{Department of Computer Science and Engineering}\\
+\todo{University name}, \todo{City}, Bangladesh\\
+\todo{emails}}}
+
+\maketitle
+
+\begin{abstract}
+Camera-based monitoring of floating litter needs detectors that work at new sites without new labels. A recent study reported that self-supervised SwAV pretraining on unlabeled canal images improves zero-shot detection at unseen sites. We re-examine this claim under a stricter protocol: we split images by recording session, hold out whole cities (Delft or Jakarta) from both supervised training and self-supervised pretraining, and add a control baseline that is fine-tuned with the kind of litter-free background tiles that the SwAV backbone sees. Using six public datasets, Faster R-CNN (R50-C4) and two seeds per configuration, holding a city out lowers AP50 on the same test images by 0.41 (TUD-GV) and 0.55 (Jakarta). Adding litter-free tiles helps in-domain where false alarms dominate (+0.11 AP50 at Oostpoort) but not at unseen sites (changes between $-$0.07 and $+$0.01 AP50). The base paper's SwAV recipe (SwAV pretraining, conv1--conv4 frozen) lowers cross-city AP50 by 0.04--0.29 relative to the ImageNet baseline and by 0.04--0.25 relative to the background-aware baseline; its only significant gains, at most 0.03 AP50, occur at two external sites where all models stay below 0.13 AP50. Per-image counts transfer poorly: with a threshold chosen at the training sites, the ratio of predicted to annotated litter at unseen sites ranges from 0.13 to 8.0 for the ImageNet baseline (0.07 to 11.9 with SwAV), and totals close to 1 can hide recall below 0.1. We release code and splits.
+\end{abstract}
+
+\begin{IEEEkeywords}
+floating litter, object detection, self-supervised learning, domain generalization, data leakage, environmental monitoring
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+Plastic and other litter floating in rivers and canals is a growing environmental problem \cite{vanemmerik2020rivers}: rivers carry an estimated 0.8--2.7 million tonnes of plastic into the ocean each year \cite{meijer2021rivers}. Fixed or bridge-mounted cameras are an inexpensive way to monitor floating litter continuously \cite{vanlieshout2020}. Deep object detectors can count litter items in such images, but they are usually trained and tested at the same site. In practice, a monitoring programme wants to install a camera at a new location and use an existing detector without labeling new data. Whether a detector \emph{generalizes across sites} is therefore the key question for deployment. Experience from other fixed-camera applications is not encouraging: recognition models that perform well at the locations they were trained on often perform much worse at new ones \cite{beery2018terra, koh2021wilds}.
+
+Jia et al. \cite{jia2024ssl} addressed this with a two-stage approach: a ResNet50 backbone is first pretrained with the self-supervised SwAV method \cite{caron2020swav} on about 116k unlabeled image tiles, and then a Faster R-CNN detector \cite{ren2015faster} is fine-tuned with labels. They reported that SwAV-pretrained detectors match or exceed an ImageNet-initialized baseline in zero-shot tests at three unseen sites, with gains of up to 12.7 AP50 points.
+
+A close reading of that study raises three questions about its evaluation. First, training and test tiles were drawn at random from the same images and time-lapse sequences, so near-duplicate content appears on both sides of the split \cite{kaufman2012leakage, kapoor2023leakage}. Second, the tables add up exactly in a way showing that the 116,286 SwAV pretraining tiles are the litter-free remainder of the same images, while the supervised baseline was fine-tuned only on tiles containing litter. The SwAV backbone therefore saw far more background (water, reflections, vegetation) than the baseline, which may explain its main advantage: fewer false positives. Third, results come from a single run, and the best SwAV variant is compared with the best baseline after the fact, for each site separately.
+
+We re-evaluate the claim with a protocol designed to remove these confounds (Fig.~\ref{fig:protocol}). Our research questions are:
+\begin{itemize}
+\item \textbf{RQ1}: How much does accuracy drop when the test city is held out from training, compared with testing the \emph{same images} with that city in training?
+\item \textbf{RQ2}: Does SwAV pretraining still improve cross-city accuracy when the held-out city is also excluded from pretraining, and when the ImageNet baseline sees the same litter-free background?
+\item \textbf{RQ3}: Do per-image litter counts derived from detections agree with the annotations at unseen sites, and do false positives and misses cancel out?
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\resizebox{\ifdim\width>\textwidth\textwidth\else\width\fi}{!}{%
+\begin{tikzpicture}[
+  font=\scriptsize,
+  box/.style={draw=black!60, rounded corners=1.5pt, align=center, inner sep=2.5pt, line width=0.4pt, minimum height=8.5mm},
+  hd/.style={font=\scriptsize\bfseries, align=center},
+  note/.style={font=\scriptsize\itshape, align=center, text width=#1, text=black!75},
+  arr/.style={-{Stealth[length=1.6mm,width=1.4mm]}, line width=0.5pt, draw=black!75},
+  ln/.style={line width=0.5pt, draw=black!75},
+]
+\def\xa{1.85} \def\xb{6.10} \def\xc{10.45} \def\xd{15.25}
+\def\ya{-0.85} \def\yb{-2.05} \def\yc{-3.25}
+% column headers
+\node[hd] at (\xa,0) {1. Data and splits};
+\node[hd] at (\xb,0) {2. SwAV pretraining};
+\node[hd] at (\xc,0) {3. Fine-tuning (3 arms)};
+\node[hd] at (\xd,0) {4. Evaluation (same images)};
+% data
+\node[box, fill=blue!6, text width=3.5cm] (city)  at (\xa,\ya) {\textbf{Training city}\\Delft (TUD-GV + Oostpoort) or Jakarta};
+\node[box, fill=blue!6, text width=3.5cm] (split) at (\xa,\yb) {\textbf{Session-level split}\\recording groups to train / val / test};
+\node[box, fill=blue!6, text width=3.5cm] (tiles) at (\xa,\yc) {\textbf{$224\times224$ tiles}\\with litter and litter-free};
+\draw[arr] (city) -- (split);
+\draw[arr] (split) -- (tiles);
+% pretraining
+\node[box, fill=orange!12, text width=3.2cm] (pre) at (\xb,\yc) {\textbf{SwAV} on litter-free tiles\\of the training city only\\(train + val sessions)};
+\node[note=3.4cm, below=1mm of pre] {held-out city and test images never seen};
+% arms
+\node[box, fill=green!8, text width=3.7cm] (a1) at (\xc,\ya) {\textbf{ImageNet} (F2)\\fine-tuned on tiles with litter};
+\node[box, fill=green!8, text width=3.7cm] (a2) at (\xc,\yb) {\textbf{ImageNet+neg} (F2)\\+ as many litter-free tiles};
+\node[box, fill=green!8, text width=3.7cm] (a3) at (\xc,\yc) {\textbf{SwAV} (F4)\\fine-tuned on tiles with litter};
+\node[note=4.2cm, below=1mm of a3] {Faster R-CNN R50-C4, 2 seeds;\\checkpoint and threshold from\\source validation only};
+% evaluation
+\node[box, fill=black!5, text width=4.1cm] (e1) at (\xd,\ya) {\textbf{In-domain}\\test sessions of the training city};
+\node[box, fill=black!5, text width=4.1cm] (e2) at (\xd,\yb) {\textbf{Cross-city}\\test sessions of the held-out city};
+\node[box, fill=black!5, text width=4.1cm] (e3) at (\xd,\yc) {\textbf{External (zero-shot)}\\Groningen, Amsterdam, HCMC};
+\node[note=4.3cm, below=1mm of e3] {AP50, P/R/F1, per-image counts; paired bootstrap 95\% CIs};
+% arrows: tiles -> arms and pretraining
+\draw[arr] (tiles.east) -- (pre.west);
+\draw[arr] (pre.east) -- (a3.west);
+\coordinate (j) at ($(tiles.east)!0.5!(pre.west)$);
+\draw[arr] (j) |- (a1.west);
+\draw[arr] (j) |- (a2.west);
+\fill[black!75] (j) circle (0.6pt);
+% arrows: every model -> every test set
+\coordinate (bus) at ($(a1.east)!0.5!(e1.west)$);
+\draw[ln] (a1.east) -- (a1.east -| bus);
+\draw[ln] (a2.east) -- (a2.east -| bus);
+\draw[ln] (a3.east) -- (a3.east -| bus);
+\draw[ln] (a1.east -| bus) -- (a3.east -| bus);
+\draw[arr] (e1.west -| bus) -- (e1.west);
+\draw[arr] (e2.west -| bus) -- (e2.west);
+\draw[arr] (e3.west -| bus) -- (e3.west);
+\end{tikzpicture}}
+\caption{Evaluation protocol. Training-site images are split by recording session. The protocol is run once for each leave-one-city-out fold (Delft$\rightarrow$Jakarta and Jakarta$\rightarrow$Delft), and the SwAV backbone of each fold is pretrained only on litter-free tiles of that fold's training city. Every model is tested on the same in-domain, cross-city and external images. F2/F4: conv1--conv2 or conv1--conv4 frozen.}
+\label{fig:protocol}
+\end{figure*}
+
+Our contributions are: (1) a session-level, leave-one-city-out evaluation on six public datasets; (2) a background-aware control baseline that separates the effect of the SwAV objective from the effect of seeing extra in-domain background; (3) an analysis of count agreement and threshold transfer across sites; and (4) open code and splits.
+
+In short, we find that (i) the cross-city drop is large (0.41--0.55 AP50 for the baseline) and asymmetric, and is partly explained by differences in object scale; (ii) supervised exposure to litter-free background from the training sites reduces false alarms there but does not transfer to new sites; (iii) the base paper's SwAV recipe, pretrained without the held-out city, lowers AP50 in seven of nine comparisons at unseen sites (by up to 0.29) while matching the baseline in-domain on TUD-GV, so in-domain tests cannot reveal the difference; and (iv) per-image counts at new sites are strongly biased in a direction that depends on the training city.
+
+%=====================================================================
+\section{Related Work}
+
+\subsection{Camera-based floating litter detection}
+Van Lieshout et al. \cite{vanlieshout2020} trained Faster R-CNN on bridge-camera images from Jakarta, reaching 68.7\% precision. Without retraining, a model trained at one location reached about 50\% average precision at locations with similar conditions. At a location with considerably different conditions precision was about 20\%, rising to about 42\% after retraining on only 50 objects. Jia et al. \cite{jia2023tudgv} released the TUD-GV dataset (9,473 images of a semi-controlled canal) and classified images into four litter-count classes. They found that fine-tuning all layers of ImageNet-pretrained CNNs works best, that horizontal flipping is the most useful augmentation, and that accuracy drops when the camera height changes from 2.7\,m to 4\,m. Their data split shuffled frames from the same videos, so its in-domain accuracy is likely optimistic. Deep detectors have also been applied to floating litter in aerial imagery \cite{wolf2020aplastic} and in video from vessel-mounted cameras \cite{devries2021vessel, armitage2022vessel}.
+
+\subsection{Self-supervised pretraining for litter detection}
+Self-supervised methods such as MoCo \cite{he2020moco}, SimCLR \cite{chen2020simclr} and SwAV \cite{caron2020swav} learn image features without labels. How well these features transfer to object detection varies between methods and is only weakly predicted by ImageNet accuracy \cite{ericsson2021transfer}, and even supervised ImageNet pretraining mainly speeds up convergence rather than guaranteeing better final detection accuracy \cite{he2019rethinking}. The base paper of this work \cite{jia2024ssl} is described above. A follow-up study \cite{jia2026flux} pretrained SwAV on about 499k tiles from six sources, including the Amsterdam and Groningen sites, combined it with sliced inference, and estimated litter fluxes at two new locations in Ho Chi Minh City. It repeated fine-tuning ten times, reported significant F1 gains over a supervised baseline, and compared counts with human observations. These studies are summarized in a PhD thesis \cite{jia2025thesis}. Unlike them, we exclude the test city from self-supervised pretraining and add a background-aware supervised control.
+
+\subsection{Leakage and evaluation protocol}
+Data leakage, where information about the test set enters training, inflates reported performance \cite{kaufman2012leakage}; a survey found it in at least 294 papers across 17 fields \cite{kapoor2023leakage}. For data with temporal or spatial structure, blocked splits that keep dependent observations together are recommended over random splits \cite{roberts2017cv}. For floating debris, Grimmer et al. \cite{grimmer2025} showed that random splits of camera frames leak temporal information, and built a leak-free split by clustering images. Their study covers a single river. We apply session-level splits across multiple cities. Benchmarks of real-world distribution shift, such as camera traps at new locations, show large gaps between in-distribution and out-of-distribution accuracy \cite{beery2018terra, koh2021wilds}, and for object detectors the shift affects both image appearance and object size \cite{chen2018dafrcnn}. In domain generalization, model selection must use only source-domain data to give honest estimates \cite{gulrajani2021dg}. We follow this for checkpoint and threshold selection.
+
+%=====================================================================
+\section{Data}
+We use all six datasets listed in the data statement of the base paper or used by it (Table~\ref{tab:data}). TUD-GV \cite{data_tudgv}, Oostpoort \cite{data_oostpoort} and Jakarta \cite{data_jakarta} are training sites. Groningen \cite{data_groningen}, Amsterdam \cite{data_amsterdam} and Ho Chi Minh City (HCMC) \cite{data_hcmc} are external test sites only. All boxes are single-class ``litter''. HCMC is annotated with three classes; we keep free-floating litter and litter entangled in vegetation, and drop water hyacinth (vegetation). HCMC has 272 annotated images (the base paper used 27); to limit computation we test on 80 of them, sampled at random within the drone and bridge-camera subsets. The Jakarta images are the 526-image subset distributed with \cite{data_jakarta}, the same number the base paper used, all from four camera locations along one river (Grogol). Fig.~\ref{fig:sites} shows an example test image from each site.
+
+\begin{table*}[t]
+\centering
+\caption{Datasets after preparation. Groups are recording sessions used for splitting (experiment IDs for TUD-GV and Oostpoort, location$\times$date for Jakarta). Box size is the median $\sqrt{\text{area}}$ in original pixels. Tiles are $224\times224$.}
+\label{tab:data}
+\resizebox{\ifdim\width>\textwidth\textwidth\else\width\fi}{!}{%
+\begin{tabular}{lllrrrrrrr}
+\toprule
+Site & Role & Camera height & Images & Boxes & Groups & Train / val / test images & Tiles & Tiles with litter & Box size (px)\\
+\midrule
+TUD-GV (Delft)    & training & 2.7\,m & 1,501 & 8,181  & 30 & 1,139 / 117 / 245 & 48,032 & 6,443 & 67\\
+Oostpoort (Delft) & training & 5\,m   & 562   & 1,014  & 19 & 409 / 40 / 113    & 79,371 & 1,125 & 65\\
+Jakarta           & training & 4.5\,m & 526   & 11,064 & 33 & 364 / 60 / 102    & 17,750 & 5,346 & 38\\
+Groningen         & external & 4\,m   & 63    & 383    & -- & test only         & 5,544  & 348   & 34\\
+Amsterdam         & external & 1--2\,m & 9    & 134    & -- & test only         & 3,888  & 364   & 184\\
+HCMC (80 of 272)  & external & 7--19\,m$^{\dagger}$ & 80 & 2,283 & -- & test only & 38,208 & 1,347 & 29$^{*}$\\
+\bottomrule
+\multicolumn{10}{l}{\footnotesize $^{*}$ median over all 272 annotated images. $^{\dagger}$ bridge cameras; UAV images from 11--14\,m. Camera heights from \cite{jia2024ssl}.}
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\imgfig{fig_sites.jpg}{2.2cm}
+\caption{One test image per site with its annotated litter (yellow boxes). From left: TUD-GV, Oostpoort, Jakarta, Groningen, Amsterdam and HCMC (bridge camera). Each image was selected automatically by its item count (closest to the median among the site's test images with at least three items; at least one for Oostpoort), not by appearance, and cropped to 4:3. The black borders are part of the published Groningen images. The sites differ in camera height, object size, water colour and background. Images from \cite{data_tudgv, data_oostpoort, data_jakarta, data_groningen, data_amsterdam, data_hcmc}.}
+\label{fig:sites}
+\end{figure*}
+
+%=====================================================================
+\section{Method}
+
+\subsection{Leakage-controlled splits and folds}
+Each training-site image is assigned to a recording group, taken from the file names (experiment number for TUD-GV and Oostpoort; camera location and date for Jakarta). Groups, not images, are split 70/10/20 into train, validation and test, a blocked split in the sense of \cite{roberts2017cv}, so frames from one session never appear on both sides. Analogous to the location-held-out evaluation of \cite{beery2018terra}, we use two leave-one-city-out folds (Fig.~\ref{fig:protocol}): \textbf{Delft$\rightarrow$Jakarta} (train on TUD-GV and Oostpoort) and \textbf{Jakarta$\rightarrow$Delft} (train on Jakarta). For RQ1, each city's test images are evaluated twice: by the fold that trained on that city (in-domain) and by the fold that held it out (cross-city), so the test images are identical. All models are also tested on the three external sites.
+
+\subsection{Tiling}
+As in \cite{jia2024ssl}, images are cut into non-overlapping $224\times224$ tiles (the remainder at the right and bottom edges is dropped). A box cut by a tile border is kept if the visible part retains at least 40\% of its area or covers at least 25\% of the tile, and smaller fragments are discarded. Tiling keeps small objects at a resolution the detector can resolve, the same idea as sliced inference for small-object detection \cite{akyon2022sahi}.
+
+\subsection{Detector}
+We use Faster R-CNN \cite{ren2015faster} with the R50-C4 layout of the base paper: ResNet50 \cite{he2016resnet} stages conv1--conv4 form the backbone (stride 16), and conv5 is applied after $14\times14$ RoIAlign \cite{he2017maskrcnn} as the box head, as in the C4 configuration of Detectron2 \cite{wu2019detectron2}. Anchors have sizes 32--512 and aspect ratios $\{0.5,1,2\}$. Batch normalization statistics are frozen, the usual practice when fine-tuning detectors with small batches \cite{he2019rethinking}. Tiles are upscaled to 800\,px and flipped horizontally at random during training. We implement the model in PyTorch/torchvision \cite{paszke2019pytorch}.
+
+\subsection{Compared arms}
+\begin{itemize}
+\item \textbf{ImageNet} (F2): ImageNet \cite{deng2009imagenet} initialization, conv1--conv2 frozen (the Detectron2 default \cite{wu2019detectron2}), fine-tuned on tiles containing litter only. This is the base paper's baseline.
+\item \textbf{ImageNet+neg} (F2): as above, plus an equal number of litter-free tiles from the same training images as negative examples.
+\item \textbf{SwAV} (F4): backbone pretrained with SwAV on the fold's training city only, conv1--conv4 frozen. This corresponds to SwAV-FTAL-F4, the configuration with the largest cross-site gain reported in the base paper.
+\end{itemize}
+
+\subsection{SwAV pretraining}
+For each fold we pretrain SwAV \cite{caron2020swav} on litter-free tiles from the train and validation images of the fold's training sites only, so the held-out city and all test images are never seen. Following \cite{jia2024ssl}, the backbone starts from ImageNet weights, and we use 3,000 prototypes, a 2048--2048--128 projection head, multi-crop augmentation ($2\times224$ and $6\times96$ crops with color jitter, grayscale and Gaussian blur), temperature 0.1, $\varepsilon=0.05$ and three Sinkhorn--Knopp iterations \cite{cuturi2013sinkhorn}. We use SGD (learning rate 0.075 with one warm-up epoch and cosine decay \cite{loshchilov2017sgdr} to $7.5\times10^{-5}$, weight decay $10^{-6}$), batch size 64 and bfloat16 mixed precision, with prototype scores computed in float32. In a first attempt, switching on the SwAV feature queue (3,840 samples) after 15 epochs made the loss jump to $\ln 3000 \approx 8.006$ in both folds, the known collapse mode of SwAV, so we train without the queue and keep the epoch with the lowest training loss. The lowest losses were 5.75 (Delft, epoch 14 of 15) and 6.43 (Jakarta, epoch 60 of 60), well below the collapse level. Both folds see about 0.6M tile views (Delft: 40,000 tiles $\times$ 15 epochs; Jakarta: 10,376 tiles $\times$ 60 epochs), about 5\% of the base paper's budget (116k tiles $\times$ 100 epochs).
+
+\subsection{Training details}
+Detectors are trained for 5,000 iterations with batch size 8, SGD (momentum 0.9, weight decay $10^{-4}$), learning rate 0.01 with 500-iteration linear warm-up \cite{goyal2017accurate} and a $10\times$ decay at 75\% of training, and float16 mixed precision with loss scaling \cite{micikevicius2018mixed}. Every 1,000 iterations the model is evaluated on the source validation set (all validation tiles with litter plus 1,000 litter-free tiles), and the checkpoint with the highest validation AP50 is kept. Each configuration is run with two seeds, because initialization and data order alone can change benchmark conclusions \cite{bouthillier2021variance}.
+
+\subsection{Evaluation}
+Predictions (score $\geq 0.05$) are matched to ground truth per tile, greedily by score, at IoU $\geq 0.5$. We report AP50, the PASCAL VOC detection measure \cite{everingham2010voc}, with all-point interpolation as used in VOC from 2010 \cite{everingham2015voc}, plus precision, recall, F1, and false positives on litter-free tiles at a single score threshold. The threshold maximizes F1 on the \emph{source} validation set and is never tuned on a test site, so external results are zero-shot \cite{gulrajani2021dg}. For RQ3, predicted and annotated boxes are summed per source image (at tile level), and we report mean absolute error, mean bias as in Bland--Altman agreement analysis \cite{bland1986agreement}, Lin's concordance correlation coefficient (CCC) \cite{lin1989ccc} and the ratio of predicted to true totals. Uncertainty comes from a paired bootstrap over source images (500 resamples, the same resample for both arms, averaged over seeds) \cite{efron1993bootstrap}; we report 95\% percentile intervals.
+
+%=====================================================================
+\section{Results}
+
+\subsection{Sanity check against the base paper}
+Before the main experiments, we trained the ImageNet baseline on all three training sites (one seed) to check that our pipeline gives results in the range of the base paper (Table~\ref{tab:sanity}). On held-out sessions of the training sites it reaches 0.73--0.94 AP50 on TUD-GV and Jakarta and 0.42 on Oostpoort. On the external sites it gives 0.49 AP50 in Groningen (base paper $\approx$0.31) and 0.11 in HCMC ($\approx$0.09), but only 0.10 in Amsterdam ($\approx$0.46), which we discuss in Section~\ref{sec:disc}.
+
+\begin{table}[t]
+\centering
+\caption{Sanity check: ImageNet baseline (F2) trained on all three training sites, one seed. Base-paper values read from Fig.~7 of \cite{jia2024ssl}.}
+\label{tab:sanity}
+\resizebox{\ifdim\width>\columnwidth\columnwidth\else\width\fi}{!}{%
+\begin{tabular}{lrrrrr}
+\toprule
+Test site & AP50 & P & R & F1 & Base paper AP50\\
+\midrule
+TUD-GV (in-domain)   & 0.94 & 0.74 & 0.94 & 0.82 & --\\
+Jakarta (in-domain)  & 0.73 & 0.85 & 0.52 & 0.65 & --\\
+Oostpoort (in-domain) & 0.42 & 0.23 & 0.58 & 0.33 & --\\
+Groningen (external) & 0.49 & 0.95 & 0.21 & 0.34 & $\approx$0.31\\
+Amsterdam (external) & 0.10 & 0.24 & 0.11 & 0.15 & $\approx$0.46\\
+HCMC (external)      & 0.11 & 0.36 & 0.12 & 0.18 & $\approx$0.09\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{RQ1: Cross-city generalization gap}
+Holding a city out of training costs much of the accuracy on the same test images (Table~\ref{tab:rq1}, Fig.~\ref{fig:rq1}). For the ImageNet baseline, AP50 falls from 0.93 to 0.52 on TUD-GV (gap 0.41, 95\% CI 0.38--0.44) and from 0.76 to 0.21 on Jakarta (gap 0.55, 0.52--0.58). Oostpoort is the exception (gap 0.02, $-$0.08 to 0.11), but only because even the in-domain model is weak there (0.35), with small, sparse objects and many false alarms on open water. Transfer is also asymmetric: the Jakarta-trained model keeps 56\% of the in-domain AP50 on TUD-GV, while the Delft-trained model keeps only 28\% on Jakarta. With the SwAV recipe, the TUD-GV gap widens to 0.70 (0.67--0.73): in-domain AP50 is unchanged (0.934), but the Jakarta-trained SwAV model reaches only 0.23 on TUD-GV. On Jakarta the SwAV gap equals the baseline's (0.55), and on Oostpoort SwAV is weak even in-domain (0.18). Across seeds, AP50 varies little (standard deviation at most 0.045 for all cross-city results).
+
+\begin{table}[t]
+\centering
+\caption{RQ1: AP50 on the same test images when the city is in training (in-domain) and when it is held out (cross-city). Mean of two seeds; 95\% paired bootstrap CI of the gap over test images.}
+\label{tab:rq1}
+\resizebox{\ifdim\width>\columnwidth\columnwidth\else\width\fi}{!}{%
+\begin{tabular}{llrrr}%
+\toprule
+Test site & Arm & In-domain & Cross-city & Gap [95\% CI]\\
+\midrule
+\multirow{3}{*}{TUD-GV} & ImageNet & 0.933 & 0.519 & 0.414 [0.377, 0.445]\\
+ & ImageNet+neg & 0.935 & 0.478 & 0.458 [0.416, 0.495]\\
+ & SwAV & 0.934 & 0.234 & 0.701 [0.671, 0.727]\\
+\midrule
+\multirow{3}{*}{Oostpoort} & ImageNet & 0.350 & 0.332 & 0.017 [$-$0.084, 0.112]\\
+ & ImageNet+neg & 0.458 & 0.338 & 0.120 [0.025, 0.212]\\
+ & SwAV & 0.179 & 0.092 & 0.087 [0.017, 0.156]\\
+\midrule
+\multirow{3}{*}{Jakarta} & ImageNet & 0.763 & 0.212 & 0.551 [0.524, 0.576]\\
+ & ImageNet+neg & 0.757 & 0.215 & 0.543 [0.516, 0.566]\\
+ & SwAV & 0.723 & 0.170 & 0.554 [0.526, 0.585]\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_rq1.pdf}
+\caption{RQ1: AP50 on the same test images when the city is in training (filled markers) and when it is held out (open markers), mean of two seeds. The horizontal distance is the cross-city gap; Table~\ref{tab:rq1} gives its 95\% CI.}
+\label{fig:rq1}
+\end{figure}
+
+\subsection{RQ2: Does SwAV pretraining help?}
+\textbf{Background control.} Fine-tuning with litter-free tiles from the training sites raises AP50 in-domain only where false alarms on open water dominate: at Oostpoort by 0.11 (CI 0.07--0.15), where false positives on litter-free tiles halve (149 to 75 per run). At sites the model has not seen, it brings no meaningful gain (Table~\ref{tab:rq2}): the only significant improvement is $+$0.008 at HCMC (Jakarta-trained), against significant losses at Groningen ($-$0.066, Delft-trained) and TUD-GV ($-$0.041, Jakarta-trained). Cross-city changes are $+$0.003 (Jakarta), $-$0.041 (TUD-GV) and $+$0.006 (Oostpoort), and external changes range from $-$0.066 (Groningen) to $+$0.008 (HCMC). Background learned from the training sites is therefore site-specific and does not help at a new site.
+
+\textbf{SwAV.} The SwAV recipe does not improve cross-city accuracy either (Table~\ref{tab:rq2}, Fig.~\ref{fig:rq2}). In the nine comparisons with the ImageNet baseline at sites the model never saw, SwAV is significantly worse in seven, by 0.011 to 0.286 AP50, and significantly better in two, both for the Delft-trained model at sites where every model is weak: Amsterdam ($+$0.031; AP50 0.088 to 0.119) and HCMC ($+$0.016; 0.084 to 0.100). The losses are largest for the Jakarta-trained model, whose SwAV backbone was pretrained on 10,376 tiles from one river: $-$0.286 on TUD-GV and $-$0.240 on both Oostpoort and Groningen. In-domain, SwAV matches the baseline on TUD-GV ($+$0.001) but is worse at Oostpoort ($-$0.171) and Jakarta ($-$0.039). Against the background control the picture is the same: SwAV is significantly worse in six of the nine unseen-site comparisons and better in two, again Amsterdam ($+$0.032) and HCMC ($+$0.025) for the Delft-trained model. In our setting, the self-supervised route to using litter-free tiles is therefore no better than adding the same kind of tiles as negatives, which itself does not transfer.
+
+\begin{table*}[t]
+\centering
+\caption{RQ2: Differences in AP50 between arms (mean of two seeds). $^{*}$: 95\% paired bootstrap CI over test images excludes zero. Values in parentheses are in-domain test sites; all others are sites the model never saw. SwAV is fine-tuned with conv1--conv4 frozen (F4), the ImageNet arms with conv1--conv2 frozen (F2).}
+\label{tab:rq2}
+\resizebox{\ifdim\width>\textwidth\textwidth\else\width\fi}{!}{%
+\begin{tabular}{llrrrrrr}
+\toprule
+Fold & Comparison & TUD-GV & Oostpoort & Jakarta & Groningen & Amsterdam & HCMC\\
+\midrule
+\multirow{3}{*}{Delft$\rightarrow$Jakarta} & ImageNet+neg $-$ ImageNet & ($+$0.002) & ($+$0.109$^{*}$) & $+$0.003 & $-$0.066$^{*}$ & $-$0.000 & $-$0.008\\
+ & SwAV $-$ ImageNet & ($+$0.001) & ($-$0.171$^{*}$) & $-$0.042$^{*}$ & $-$0.042$^{*}$ & $+$0.031$^{*}$ & $+$0.016$^{*}$\\
+ & SwAV $-$ ImageNet+neg & ($-$0.001) & ($-$0.280$^{*}$) & $-$0.045$^{*}$ & $+$0.024 & $+$0.032$^{*}$ & $+$0.025$^{*}$\\
+\midrule
+\multirow{3}{*}{Jakarta$\rightarrow$Delft} & ImageNet+neg $-$ ImageNet & $-$0.041$^{*}$ & $+$0.006 & ($-$0.005) & $-$0.021 & $+$0.000 & $+$0.008$^{*}$\\
+ & SwAV $-$ ImageNet & $-$0.286$^{*}$ & $-$0.240$^{*}$ & ($-$0.039$^{*}$) & $-$0.240$^{*}$ & $-$0.011$^{*}$ & $-$0.035$^{*}$\\
+ & SwAV $-$ ImageNet+neg & $-$0.244$^{*}$ & $-$0.246$^{*}$ & ($-$0.034$^{*}$) & $-$0.220$^{*}$ & $-$0.011$^{*}$ & $-$0.043$^{*}$\\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_rq2.pdf}
+\caption{RQ2: Change in AP50 relative to the ImageNet baseline, with 95\% paired bootstrap CIs over test images (mean of two seeds). Shaded rows are in-domain test sites; the model never saw any of the other sites. An interval that does not cross zero corresponds to a starred entry in Table~\ref{tab:rq2}.}
+\label{fig:rq2}
+\end{figure*}
+
+\subsection{RQ3: Count agreement}
+In-domain, per-image counts agree well with the annotations (Table~\ref{tab:rq3}): CCC 0.62 on TUD-GV and 0.85 on Jakarta, with predicted-to-annotated ratios of 1.10 and 0.84. At unseen sites, agreement collapses, and the direction of the error depends on the training city. The Delft-trained model, with its threshold chosen on Delft validation data (0.95--0.99), predicts only 13--26\% as many items as are annotated at every unseen site (recall 0.06--0.13). The Jakarta-trained model overcounts in Delft by $2.4\times$ (TUD-GV) and $8.0\times$ (Oostpoort). Totals near 1 can hide failure: in Amsterdam and HCMC the Jakarta-trained model's totals are within 17\% of the truth (ratios 1.11 and 1.17), yet its precision and recall are only 0.05--0.13, because false positives and misses cancel. Per-image CCC exposes this (0.03 and 0.32). The background control shows the same pattern. With SwAV, in-domain counts agree slightly better (CCC 0.68 on TUD-GV and 0.89 on Jakarta), but counts at unseen sites are no better: the Jakarta-trained SwAV model overcounts Oostpoort by $11.9\times$ and produces 378 false positives per run on litter-free Groningen tiles, against 60 for the ImageNet baseline.
+
+\begin{table*}[t]
+\centering
+\caption{RQ3: Count agreement for the ImageNet baseline (mean of two seeds) at the threshold chosen on each fold's source validation data. Ratio = predicted / annotated total; CCC = Lin's concordance correlation of per-image counts; P/R = precision/recall.}
+\label{tab:rq3}
+\resizebox{\ifdim\width>\textwidth\textwidth\else\width\fi}{!}{%
+\begin{tabular}{l lrrrr l lrrrr}
+\toprule
+ & \multicolumn{5}{c}{Trained on Delft (Delft$\rightarrow$Jakarta)} & & \multicolumn{5}{c}{Trained on Jakarta (Jakarta$\rightarrow$Delft)}\\
+\cmidrule{2-6}\cmidrule{8-12}
+Test site & Role & Ratio & CCC & P & R & & Role & Ratio & CCC & P & R\\
+\midrule
+TUD-GV    & in-domain & 1.10 & 0.62 & 0.82 & 0.89 & & cross-city & 2.37 & 0.12 & 0.30 & 0.69\\
+Oostpoort & in-domain & 1.52 & 0.04 & 0.33 & 0.47 & & cross-city & 7.98 & 0.02 & 0.07 & 0.54\\
+Jakarta   & cross-city & 0.14 & 0.06 & 0.57 & 0.08 & & in-domain & 0.84 & 0.85 & 0.79 & 0.66\\
+Groningen & external & 0.13 & 0.04 & 1.00 & 0.13 & & external & 0.65 & 0.50 & 0.66 & 0.43\\
+Amsterdam & external & 0.26 & 0.04 & 0.24 & 0.06 & & external & 1.11 & 0.03 & 0.05 & 0.06\\
+HCMC      & external & 0.16 & 0.08 & 0.41 & 0.07 & & external & 1.17 & 0.32 & 0.11 & 0.13\\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\section{Discussion}\label{sec:disc}
+
+\begin{figure*}[t]
+\centering
+\imgfig{fig_qual.jpg}{2.2cm}
+\caption{Detections of the two Jakarta-trained models (seed 0) at their source-validation thresholds, on a Groningen test image (left three panels) and a TUD-GV test image (right three panels). In each group: annotated litter (yellow), then ImageNet and SwAV detections (pink). On the full images, ImageNet and SwAV produce 1 and 20 false positives in Groningen and 16 and 37 at TUD-GV, where most false alarms of both models fall on floating leaves and twigs. For each site, the image shown is the test image on which SwAV produces the most false positives beyond those of ImageNet, so it illustrates the failure mode rather than a typical image.}
+\label{fig:qual}
+\end{figure*}
+\textbf{Object scale explains part of the shift.} Median box sizes differ by a factor of six between sites (Table~\ref{tab:data}, Fig.~\ref{fig:sites}), and CNN detectors are known to be sensitive to object scale \cite{singh2018snip}. Transfer follows scale more closely than geography. Groningen (34\,px) is detected better by the Jakarta-trained model (38\,px objects; AP50 0.50) than by the Delft-trained model (65--67\,px; 0.41), although Delft and Groningen are both Dutch canals. Amsterdam, filmed from 1--2\,m with 184\,px objects that are often split across tiles, is detected better by the Delft model (0.09 vs 0.02). HCMC breaks the pattern: the Jakarta-trained model produces about 2,100 false positives on litter-free HCMC tiles per run (Delft-trained: about 210), possibly on water hyacinth, which we do not count as litter. A scale-matched test (resizing test images so that object sizes match the training data) would test the scale explanation directly.
+
+\textbf{Seeing background helps at home, not elsewhere.} The background control reduces false alarms at the training sites, but at new sites it improves AP50 only once and by 0.008, and it lowers AP50 significantly at Groningen (Delft-trained) and TUD-GV (Jakarta-trained). Exposure to litter-free tiles from the training sites therefore teaches what \emph{those} sites' water looks like, not what litter looks like in general. SwAV, whose backbone is pretrained on the same kind of tiles, does not escape this: it is worse than the background control at most unseen sites, and the cross-site advantage reported in the base paper does not appear under our protocol.
+
+\textbf{Why the SwAV recipe falls behind.} Two factors likely contribute. First, F4 freezes the whole C4 backbone, so features that SwAV learned from the training cities cannot be adapted during fine-tuning, whereas the F2 baselines keep adapting conv3 and conv4. Second, our SwAV backbones are probably weaker than the base paper's: they saw about 5\% of its pretraining budget, and the Jakarta backbone saw a single river, with its lowest loss at the final epoch, so it was probably still improving. Its features appear specialized to that river's background (Fig.~\ref{fig:qual}): with the Jakarta-trained SwAV model, false positives on litter-free Groningen tiles are six times those of the ImageNet baseline (378 vs 60 per run), and its Groningen AP50 falls to 0.26, below the Delft-trained SwAV model (0.37), which reverses the scale-based pattern above. The Delft backbone, pretrained on two sites and almost four times as many distinct tiles, loses less and gains slightly at Amsterdam and HCMC. Without an ImageNet-F4 control we cannot separate the effect of the pretraining from that of freezing; we test the base paper's recommended configuration as a whole. Whatever the cause, all three arms reach the same in-domain AP50 on TUD-GV (0.933--0.935), so in-domain test scores alone cannot reveal these differences; cross-site tests with the test city excluded from pretraining are needed.
+
+\textbf{Detection thresholds do not transfer.} The F1-optimal thresholds chosen on source validation data were high (0.86--0.99). They give high precision but low recall wherever the detector is less confident than at home, and the opposite where it is over-confident, so the same model can undercount one site and overcount another. Threshold-free AP50 and threshold-dependent counts can lead to different conclusions about the same model, so count-based monitoring at a new site needs at least a small amount of local calibration data.
+
+\textbf{In-domain scores can be inflated even with session splits.} TUD-GV reuses the same pool of 626 litter items in every session \cite{jia2023tudgv}, so its 0.93 in-domain AP50 partly reflects recognizing known objects.
+
+\subsection{Limitations}
+External test sets are small (Amsterdam has 9 images from one day), so their intervals are wide. Jakarta contains a single river. We use two seeds and one detector architecture because of a single-GPU budget; our confidence intervals capture variation over test images, while variation over seeds is only shown through standard deviations. SwAV was pretrained on about 5\% of the tile views used in \cite{jia2024ssl} and without the feature queue, which caused collapse in our first attempt; a longer, queue-based schedule might give a stronger SwAV backbone. The SwAV arm is compared as a recipe (pretraining plus F4); an ImageNet-F4 control would separate the two. Our box counts after tiling differ from those of the base paper, whose exact tiling rule is not published, so our baseline is comparable to theirs but not an exact reproduction. Counts are compared with the same annotations used for detection, not with independent field counts.
+
+%=====================================================================
+\section{Conclusion}
+Under a leakage-controlled, leave-one-city-out protocol, ImageNet-initialized floating litter detectors lose 0.41--0.55 AP50 when moved to a new city, and a supervised model that sees litter-free background from its training sites gains at most 0.01 AP50 at new sites. The base paper's SwAV recipe, pretrained without the held-out city, does not close this gap: it lowers AP50 in seven of nine comparisons at unseen sites, by up to 0.29, and gains at most 0.03 at two sites where all models stay below 0.13 AP50. Counts at new sites are off by factors of 0.13 to 8.0 for the baseline because confidence thresholds do not transfer. We recommend that cross-site claims for litter detectors use session-level splits, exclude test sites from self-supervised pretraining, compare against a background-aware baseline, and calibrate thresholds locally before using counts for monitoring.
+
+\section*{Code and Data Availability}
+All datasets are public (see references). Code, splits and per-run predictions: \todo{GitHub link}.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

@@ -1,0 +1,6 @@
+{
+  "_help": "Overrides command-line settings of 06_swav_pretrain.py per fold. Safe to edit while run_mvp.bat runs.",
+  "delft":   {"max_tiles": 40000, "epochs": 15, "epoch_queue_starts": 1000000, "batch_size": 64, "workers": 6},
+  "jakarta": {"epochs": 60, "epoch_queue_starts": 1000000, "batch_size": 64, "workers": 6},
+  "all":     {}
+}

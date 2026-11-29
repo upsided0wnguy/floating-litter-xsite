@@ -1,0 +1,10 @@
+site,arm,freeze,arch,AP50_in_domain,AP50_cross_site,gap,gap_lo,gap_hi
+tudgv,imagenet,F2,c4,0.9331,0.5191,0.414,0.3768,0.4449
+tudgv,imagenet_neg,F2,c4,0.9354,0.4777,0.4577,0.4162,0.4946
+tudgv,swav,F4,c4,0.9343,0.2335,0.7008,0.671,0.7272
+oostpoort,imagenet,F2,c4,0.3495,0.3323,0.0172,-0.0841,0.1115
+oostpoort,imagenet_neg,F2,c4,0.4581,0.3381,0.12,0.025,0.212
+oostpoort,swav,F4,c4,0.1785,0.092,0.0865,0.0171,0.156
+jakarta,imagenet,F2,c4,0.7625,0.212,0.5505,0.5241,0.5764
+jakarta,imagenet_neg,F2,c4,0.7574,0.2145,0.5429,0.5164,0.5664
+jakarta,swav,F4,c4,0.7233,0.1698,0.5536,0.5257,0.5846

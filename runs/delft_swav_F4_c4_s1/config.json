@@ -1,0 +1,1 @@
+{"kind": "detector", "fold": "delft", "arm": "swav", "freeze": "F4", "arch": "c4", "seed": 1, "iters": 5000, "batch_size": 8, "lr": 0.01, "min_size": 800, "neg_ratio": 1.0, "eval_every": 1000, "val_empty": 1000, "workers": 4, "no_amp": false, "swav_ckpt": null, "name": "delft_swav_F4_c4_s1", "train_sites": ["tudgv", "oostpoort"], "n_train_tiles": 6156, "n_litter_tiles": 6156}
